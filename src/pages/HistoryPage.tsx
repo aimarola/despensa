@@ -44,7 +44,7 @@ function CategorySpend({ refreshKey }: { refreshKey: number }) {
       const unit = r.unit_price != null ? Number(r.unit_price) : priceOf(r.product_id, null)?.price
       if (unit == null) continue
       if (r.unit_price == null) estimated = true
-      const cat = productsById.get(r.product_id)?.category || 'otros'
+      const cat = categoryOf(productsById.get(r.product_id)?.category).id
       const m = new Date(r.purchased_at) >= start ? cur : prev
       m.set(cat, (m.get(cat) ?? 0) + unit * r.quantity)
     }

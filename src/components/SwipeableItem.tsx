@@ -100,9 +100,11 @@ export default function SwipeableItem({ children, onSwipeRight, rightLabel = 'He
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
+        onDragStart={(e) => e.preventDefault()}
         onClickCapture={(e) => {
           // Tras un arrastre no se dispara el toque; con la fila abierta, el toque la cierra
-          if (g.current.moved || x !== 0) { e.preventDefault(); e.stopPropagation(); g.current.moved = false; if (!dragging) setX(0) }
+          if (g.current.moved) { e.preventDefault(); e.stopPropagation(); g.current.moved = false }
+          else if (x !== 0) { e.preventDefault(); e.stopPropagation(); setX(0) }
         }}
         onClick={onClick}
       >

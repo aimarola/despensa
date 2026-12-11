@@ -374,7 +374,8 @@ button.price-tag:active { transform: scale(.96); }
 /* ---------- Deslizar (swipe) ---------- */
 .swipe { position: relative; list-style: none; touch-action: pan-y; border-radius: var(--r-card); }
 .swipe-content { position: relative; z-index: 1; touch-action: pan-y; transition: transform .32s var(--ease); will-change: transform; }
-.swipe-content.dragging { transition: none; }
+.swipe-content.dragging { transition: none; user-select: none; }
+.swipe-content a, .swipe-content img { -webkit-user-drag: none; -webkit-touch-callout: none; }
 .swipe-content.firing { transition: transform .2s var(--ease); }
 .swipe-under { position: absolute; inset: 0; border-radius: var(--r-card); display: flex; align-items: center; transition: opacity .12s; }
 .swipe-under.right { background: var(--green-soft); color: var(--green-ink); padding-left: 18px; gap: 10px; font-weight: 750; justify-content: flex-start; }
@@ -447,3 +448,9 @@ button.price-tag:active { transform: scale(.96); }
 .cat-bar i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--green), color-mix(in srgb, var(--green) 70%, var(--tag))); transform-origin: left; animation: grow .6s var(--ease); }
 .cat-bar em { position: absolute; top: -3px; width: 2px; height: 14px; border-radius: 1px; background: var(--ink); opacity: .35; }
 @keyframes grow { from { transform: scaleX(0); } }
+
+@media (prefers-color-scheme: dark) {
+  .chip.active { background: var(--green); border-color: var(--green); color: #06140f; }
+  .scan-btn:not(.alt) { background: var(--green); color: #06140f; }
+  .btn.primary, .pack-go { color: #06140f; }
+}

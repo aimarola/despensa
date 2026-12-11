@@ -1,4 +1,4 @@
-import { ArrowLeft, Merge, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Merge, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { PriceTag, ProductImage, Sheet, Spinner } from '../components/ui'
@@ -73,7 +73,7 @@ function MergeSheet({ source, onClose }: { source: Product; onClose: () => void 
         <>
           <div className="merge-preview">
             <div><ProductImage product={source} size={48} /><small className="ellipsis">{source.name}</small></div>
-            <Merge size={22} className="muted" />
+            <ArrowRight size={22} className="muted" />
             <div><ProductImage product={target} size={48} /><small className="ellipsis"><b>{target.name}</b></small></div>
           </div>
           <ul className="plain merge-summary">
