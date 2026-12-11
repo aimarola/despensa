@@ -1,7 +1,8 @@
-import { ArrowLeft, Pencil } from 'lucide-react'
+import { ArrowLeft, ChevronLeft, ChevronRight, Pencil, Receipt, TrendingDown, TrendingUp } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Avatar, Empty, PriceTag, ProductImage, Sheet, Spinner } from '../components/ui'
+import { categoryOf } from '../lib/categories'
 import { euro, firstName, formatDateTime, parsePrice, timeAgo } from '../lib/format'
 import { errorText, supabase } from '../lib/supabase'
 import type { Purchase, Trip } from '../lib/types'
@@ -13,6 +14,98 @@ const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', '
 function Shoppers({ ids }: { ids: string[] }) {
   const { memberName } = useData()
   return <span className="avatars">{ids.map((id) => <Avatar key={id} name={memberName(id)} />)}</span>
+}
+
+/** Gasto por pasillo / categoría en un mes, comparado con el anterior */
+function CategorySpend({ refreshKey }: { refreshKey: number }) {
+  const { household } = useAuth()
+  const { productsById, priceOf } = useData()
+  const [offset, setOffset] = useState(0)
+  const [rows, setRows] = useState<Pick<Purchase, 'product_id' | 'quantity' | 'unit_price' | 'purchased_at'>[] | null>(null)
+  const now = new Date()
+  const start = new Date(now.getFullYear(), now.getMonth() - offset, 1)
+  const prevStart = new Date(start.getFullYear(), start.getMonth() - 1, 1)
+  const end = new Date(start.getFullYear(), start.getMonth() + 1, 1)
+
+  useEffect(() => {
+    setRows(null)
+    supabase.from('purchases').select('product_id, quantity, unit_price, purchased_at')
+      .eq('household_id', household!.id)
+      .gte('purchased_at', prevStart.toISOString()).lt('purchased_at', end.toISOString())
+      .limit(5000)
+      .then(({ data }) => setRows((data ?? []) as typeof rows))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [household, offset, refreshKey])
+
+  const { cats, total, prevTotal, estimated } = useMemo(() => {
+    const cur = new Map<string, number>(), prev = new Map<string, number>()
+    let estimated = false
+    for (const r of rows ?? []) {
+      const unit = r.unit_price != null ? Number(r.unit_price) : priceOf(r.product_id, null)?.price
+      if (unit == null) continue
+      if (r.unit_price == null) estimated = true
+      const cat = productsById.get(r.product_id)?.category || 'otros'
+      const m = new Date(r.purchased_at) >= start ? cur : prev
+      m.set(cat, (m.get(cat) ?? 0) + unit * r.quantity)
+    }
+    const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0)
+    const cats = [...cur.entries()].sort((a, b) => b[1] - a[1]).map(([id, v]) => ({ id, value: v, prev: prev.get(id) ?? 0 }))
+    return { cats, total: sum(cur), prevTotal: sum(prev), estimated }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, productsById, priceOf])
+
+  const label = start.toLocaleDateString('es-ES', { month: 'long', year: start.getFullYear() === now.getFullYear() ? undefined : 'numeric' })
+  const diff = prevTotal > 0 ? ((total - prevTotal) / prevTotal) * 100 : null
+  return (
+    <section className="card cat-spend">
+      <div className="cat-spend-head">
+        <div className="grow">
+          <h3>Gasto por pasillo</h3>
+          <small className="muted">{estimated ? 'Con los precios conocidos (algunos aproximados)' : 'Con los precios pagados'}</small>
+        </div>
+        <div className="month-nav">
+          <button className="icon-btn" aria-label="Mes anterior" onClick={() => setOffset(offset + 1)}><ChevronLeft size={20} /></button>
+          <span>{label}</span>
+          <button className="icon-btn" aria-label="Mes siguiente" disabled={offset === 0} onClick={() => setOffset(offset - 1)}><ChevronRight size={20} /></button>
+        </div>
+      </div>
+      {rows === null ? <div className="center" style={{ padding: 20 }}><div className="spinner" /></div> : cats.length === 0 ? (
+        <p className="muted small" style={{ margin: 0 }}>Sin compras con precio en {label}.</p>
+      ) : (
+        <>
+          <div className="cat-spend-total">
+            <PriceTag value={total} big approx={estimated} />
+            {diff != null && (
+              <span className={`delta ${diff > 0 ? 'up' : 'down'}`}>
+                {diff > 0 ? <TrendingUp size={16} /> : <TrendingDown size={16} />}
+                {diff > 0 ? '+' : ''}{diff.toFixed(0)} % vs. mes anterior
+              </span>
+            )}
+          </div>
+          <ul className="cat-bars">
+            {cats.map((c) => {
+              const cat = categoryOf(c.id)
+              const pct = total ? (c.value / total) * 100 : 0
+              return (
+                <li key={c.id}>
+                  <div className="cat-bar-top">
+                    <span className="emo" aria-hidden>{cat.emoji}</span>
+                    <span className="grow ellipsis">{cat.name}</span>
+                    <span className="pct num">{pct.toFixed(1).replace('.', ',')} %</span>
+                    <PriceTag value={c.value} />
+                  </div>
+                  <div className="cat-bar" role="progressbar" aria-valuenow={Math.round(pct)} aria-valuemin={0} aria-valuemax={100} aria-label={cat.name}>
+                    <i style={{ width: `${pct}%` }} />
+                    {c.prev > 0 && <em style={{ left: `${Math.min(100, (c.prev / total) * 100)}%` }} title={`Mes anterior: ${euro(c.prev)}`} />}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+    </section>
+  )
 }
 
 export function HistoryPage() {
@@ -75,6 +168,8 @@ export function HistoryPage() {
         </section>
       )}
 
+      {trips && trips.length > 0 && <CategorySpend refreshKey={statsKey} />}
+
       {top.length > 0 && (
         <>
           <h3 className="section-title">Lo que más compráis</h3>
@@ -97,7 +192,7 @@ export function HistoryPage() {
 
       <h3 className="section-title">Compras</h3>
       {trips === null ? <Spinner /> : trips.length === 0 ? (
-        <Empty icon="🧾" title="Todavía no hay compras">Cuando termines una compra con «Finalizar compra», aparecerá aquí con su ticket.</Empty>
+        <Empty icon={<Receipt size={32} />} title="Todavía no hay compras">Cuando termines una compra con «Finalizar compra», aparecerá aquí con su ticket.</Empty>
       ) : (
         <ul className="tickets">
           {trips.map((t) => {

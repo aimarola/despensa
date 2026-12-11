@@ -1,7 +1,7 @@
-import type { Session } from '@supabase/supabase-js'
+import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { supabase } from './lib/supabase'
-import type { Household, ListItem, Member, Product, ProductPrice, ProductStats, Supermarket } from './lib/types'
+import type { Household, ListItem, LiveShopper, Member, Product, ProductPrice, ProductStats, Supermarket } from './lib/types'
 
 // ---------------------------------------------------------------------------
 // Avisos breves (toasts)
@@ -120,6 +120,10 @@ interface DataState {
   priceOf: (productId: string, supermarketId: string | null) => PriceInfo | null
   pricesOf: (productId: string) => ProductPrice[]
   refresh: () => Promise<void>
+  /** Otros miembros que ahora mismo están en el modo compra */
+  liveShoppers: LiveShopper[]
+  /** Anuncia (o deja de anunciar con `false`) que estoy comprando y dónde */
+  setShoppingPresence: (store: string | null | false) => void
 }
 
 export interface PriceInfo { price: number; exact: boolean; supermarketId: string | null; source: string }
@@ -128,6 +132,7 @@ export const useData = () => useContext(DataCtx)
 
 export function DataProvider({ household, children }: { household: Household; children: ReactNode }) {
   const hid = household.id
+  const { me } = useAuth()
   const [ready, setReady] = useState(false)
   const [products, setProducts] = useState<Product[]>([])
   const [supermarkets, setSupermarkets] = useState<Supermarket[]>([])
@@ -181,6 +186,45 @@ export function DataProvider({ household, children }: { household: Household; ch
     }
   }, [hid, refresh, scheduleRefresh])
 
+  // ---------- Presencia: quién está comprando ahora mismo ----------
+  const [liveShoppers, setLiveShoppers] = useState<LiveShopper[]>([])
+  const presence = useRef<{ ch: RealtimeChannel | null; joined: boolean; store: string | null | false }>({ ch: null, joined: false, store: false })
+  const myId = me?.user_id
+  const myName = me?.display_name ?? 'Alguien'
+  const pushPresence = useCallback(() => {
+    const p = presence.current
+    if (!p.ch || !p.joined) return
+    if (p.store === false) p.ch.untrack()
+    else p.ch.track({ name: myName, store: p.store, since: new Date().toISOString() })
+  }, [myName])
+
+  useEffect(() => {
+    if (!myId) return
+    const ch = supabase.channel(`household:${hid}`, { config: { presence: { key: myId } } })
+    presence.current.ch = ch
+    ch.on('presence', { event: 'sync' }, () => {
+      const st = ch.presenceState<{ name: string; store: string | null }>()
+      const res: LiveShopper[] = []
+      for (const [uid, metas] of Object.entries(st)) {
+        if (uid === myId || !metas[0]) continue
+        res.push({ userId: uid, name: metas[0].name, store: metas[0].store })
+      }
+      setLiveShoppers(res)
+    })
+    ch.subscribe((status) => {
+      if (status === 'SUBSCRIBED') { presence.current.joined = true; pushPresence() }
+    })
+    return () => {
+      presence.current = { ch: null, joined: false, store: presence.current.store }
+      supabase.removeChannel(ch)
+    }
+  }, [hid, myId, pushPresence])
+
+  const setShoppingPresence = useCallback((store: string | null | false) => {
+    presence.current.store = store
+    pushPresence()
+  }, [pushPresence])
+
   const value = useMemo<DataState>(() => {
     const productsById = new Map(products.map((p) => [p.id, p]))
     const stats = new Map(statsRows.map((r) => [r.product_id, r]))
@@ -197,11 +241,11 @@ export function DataProvider({ household, children }: { household: Household; ch
       return ref != null ? { price: Number(ref), exact: false, supermarketId: null, source: 'referencia' } : null
     }
     return {
-      ready, products, productsById, supermarkets, members, list, stats, refresh,
+      ready, products, productsById, supermarkets, members, list, stats, refresh, liveShoppers, setShoppingPresence,
       priceOf, pricesOf: (id) => byProduct.get(id) ?? [],
       memberName: (id) => (id ? names.get(id) ?? 'Alguien' : 'Alguien'),
     }
-  }, [ready, products, supermarkets, members, list, statsRows, prices, refresh])
+  }, [ready, products, supermarkets, members, list, statsRows, prices, refresh, liveShoppers, setShoppingPresence])
 
   return <DataCtx.Provider value={value}>{children}</DataCtx.Provider>
 }

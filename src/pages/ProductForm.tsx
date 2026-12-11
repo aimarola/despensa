@@ -138,7 +138,7 @@ export default function ProductForm() {
         .filter((x) => x.price != null)
         .map((x) => ({
           product_id: productId, supermarket_id: x.smId, price: x.price,
-          source: autoPrices[x.smId] === x.price ? 'openprices' : 'manual', updated_at: new Date().toISOString(),
+          source: autoPrices[x.smId] === x.price ? (pre.priceSource ?? 'openprices') : 'manual', updated_at: new Date().toISOString(),
         }))
       if (upserts.length) {
         const { error } = await supabase.from('product_prices').upsert(upserts)

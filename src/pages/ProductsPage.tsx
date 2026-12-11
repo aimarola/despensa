@@ -1,4 +1,4 @@
-import { Check, Plus } from 'lucide-react'
+import { Check, Package, Plus } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import BarcodeScanner from '../components/BarcodeScanner'
@@ -84,7 +84,7 @@ export default function ProductsPage() {
       </div>
 
       {!ready ? <Spinner /> : visible.length === 0 ? (
-        <Empty icon="📦" title={products.length ? 'Sin resultados' : 'Aún no hay productos'}>
+        <Empty icon={<Package size={32} />} title={products.length ? 'Sin resultados' : 'Aún no hay productos'}>
           {products.length ? 'Prueba con otra búsqueda o categoría.' : 'Se crean solos al apuntar cosas en la lista, o pulsa «Nuevo».'}
         </Empty>
       ) : groups.map(([g, items]) => (

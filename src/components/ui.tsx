@@ -166,7 +166,7 @@ export function PhotoPicker({ preview, onFile, onClear }: { preview: string | nu
   )
 }
 
-export function Empty({ icon, title, children }: { icon: string; title: string; children?: ReactNode }) {
+export function Empty({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
   return (
     <div className="empty">
       <div className="empty-icon">{icon}</div>

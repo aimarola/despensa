@@ -1,8 +1,10 @@
-import { Check, ChevronDown, ChevronRight, PartyPopper, ShoppingBasket, Store } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Minus, PartyPopper, Plus, Send, ShoppingBasket, Store, Trash2 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import BarcodeScanner from '../components/BarcodeScanner'
 import QuickAdd from '../components/QuickAdd'
+import SwipeableItem from '../components/SwipeableItem'
+import { addToList, removeFromList, setQuantity } from '../lib/actions'
 import { Avatar, GroupHead, PriceTag, ProductImage, Sheet, Spinner, Stepper } from '../components/ui'
 import { CATEGORY_ORDER } from '../lib/categories'
 import { euro, firstName, parsePrice } from '../lib/format'
@@ -36,7 +38,7 @@ interface Editing { kind: 'list' | 'extra'; id: string; product: Product | undef
 
 export default function ShoppingMode() {
   const { household, me } = useAuth()
-  const { ready, list, productsById, supermarkets, members, refresh, priceOf } = useData()
+  const { ready, list, productsById, supermarkets, members, refresh, priceOf, setShoppingPresence } = useData()
   const toast = useToast()
   const navigate = useNavigate()
   const location = useLocation()
@@ -56,6 +58,28 @@ export default function ShoppingMode() {
   const smId = state.supermarketId ?? null
   const sm = supermarkets.find((s) => s.id === smId)
   const chooseStore = state.supermarketId === undefined && supermarkets.length > 0
+
+  // Presencia: el resto de la familia ve que estoy comprando y dónde
+  useEffect(() => {
+    setShoppingPresence(chooseStore ? false : sm?.name ?? null)
+  }, [chooseStore, sm?.name, setShoppingPresence])
+  useEffect(() => () => setShoppingPresence(false), [setShoppingPresence])
+
+  async function notify() {
+    const text = `Estoy comprando en ${sm?.name ?? 'el súper'} 🛒. ¿Necesitáis algo más antes de pasar por caja? Lista en vivo: https://aimarola.github.io/despensa/`
+    try {
+      if (navigator.share) { await navigator.share({ text }); return }
+    } catch (e) { if ((e as Error).name === 'AbortError') return }
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener')
+  }
+
+  async function listOp(fn: () => Promise<void>, ok?: string, undo?: () => Promise<void>) {
+    try {
+      await fn(); await refresh()
+      if (ok) toast(ok, 'ok', undo ? { label: 'Deshacer', onClick: () => { undo().then(refresh) } } : undefined)
+    } catch (e) { toast(errorText(e), 'error') }
+  }
+
   const pendingByProduct = useMemo(() => new Map(list.map((l) => [l.product_id, l])), [list])
 
   // ---------- Precios ----------
@@ -93,6 +117,7 @@ export default function ShoppingMode() {
 
   const { handle, busy } = useBarcodeAdd({
     returnTo: '/comprar',
+    supermarketHint: sm?.name ?? null,
     onKnown: (pid, name) => {
       const li = markProduct(pid)
       toast(li ? `En el carro: ${name}` : `Añadido al carro: ${name}`)
@@ -236,11 +261,24 @@ export default function ShoppingMode() {
 
   // ---------- Paso 2: comprando ----------
   const leftHere = here.filter((li) => !leaving.has(li.id)).length
-  const ShopRow = ({ li }: { li: ListItem }) => {
+  const shopRow = (li: ListItem) => {
     const p = productsById.get(li.product_id)
     const u = unitPrice(li.product_id, state.checked[li.id])
+    const name = p?.name ?? 'Producto'
     return (
-      <li className={`item shop-item ${leaving.has(li.id) ? 'leaving' : ''}`} onClick={() => take(li)}>
+      <SwipeableItem
+        key={li.id}
+        className={leaving.has(li.id) ? 'leaving' : ''}
+        contentClassName="item shop-item"
+        rightLabel="Al carro"
+        onSwipeRight={() => take(li)}
+        onClick={() => take(li)}
+        actions={<>
+          <button className="sw-btn" aria-label="Una menos" disabled={li.quantity <= 1} onClick={() => listOp(() => setQuantity(li.id, li.quantity - 1))}><Minus size={20} /></button>
+          <button className="sw-btn" aria-label="Una más" onClick={() => listOp(() => setQuantity(li.id, li.quantity + 1))}><Plus size={20} /></button>
+          <button className="sw-btn danger" aria-label={`Quitar ${name}`} onClick={() => listOp(() => removeFromList(li.id), `Quitado: ${name}`, () => addToList(li.product_id, li.quantity, li.note ?? undefined))}><Trash2 size={20} /></button>
+        </>}
+      >
         <span className="check-btn" aria-hidden><Check size={24} strokeWidth={3} /></span>
         <ProductImage product={p} size={56} />
         <div className="item-text">
@@ -252,7 +290,7 @@ export default function ShoppingMode() {
           {li.quantity > 1 && <span className="qty-big">×{li.quantity}</span>}
           <PriceTag value={u ? u.price * li.quantity : null} approx={u ? !u.exact : false} onClick={() => openEdit('list', li.id)} />
         </div>
-      </li>
+      </SwipeableItem>
     )
   }
 
@@ -268,6 +306,7 @@ export default function ShoppingMode() {
               </button>
             ) : <button disabled>Supermercado</button>}
           </div>
+          <button className="notify-btn" onClick={notify} aria-label="Avisar a la familia"><Send size={18} />Avisar</button>
           <div className="left">{leftHere}<small>{leftHere === 1 ? 'queda' : 'quedan'}</small></div>
         </div>
         <div className="shop-progress"><div style={{ width: `${relevantTotal ? (hereDone / relevantTotal) * 100 : 100}%` }} /></div>
@@ -284,7 +323,7 @@ export default function ShoppingMode() {
       {groups.map(([cat, items]) => (
         <section className="group" key={cat}>
           <GroupHead categoryId={cat} count={items.filter((i) => !leaving.has(i.id)).length} />
-          <ul className="items">{items.map((li) => <ShopRow key={li.id} li={li} />)}</ul>
+          <ul className="items">{items.map(shopRow)}</ul>
         </section>
       ))}
 
@@ -294,7 +333,7 @@ export default function ShoppingMode() {
             {showOthers ? <ChevronDown size={18} /> : <ChevronRight size={18} />}
             {others.length} de la lista se suelen comprar en otro sitio
           </button>
-          {showOthers && <ul className="items" style={{ opacity: .8 }}>{others.map((li) => <ShopRow key={li.id} li={li} />)}</ul>}
+          {showOthers && <ul className="items" style={{ opacity: .8 }}>{others.map(shopRow)}</ul>}
         </>
       )}
 

@@ -1,8 +1,10 @@
-import { ShoppingCart, X } from 'lucide-react'
+import { ClipboardList, Layers, Minus, Plus, ShoppingCart, Store, Trash2, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import BarcodeScanner from '../components/BarcodeScanner'
+import PacksSheet from '../components/PacksSheet'
 import QuickAdd from '../components/QuickAdd'
+import SwipeableItem from '../components/SwipeableItem'
 import { Empty, GroupHead, PriceTag, ProductImage, Spinner, Stepper, SupermarketChips } from '../components/ui'
 import { addToList, removeFromList, setQuantity } from '../lib/actions'
 import { CATEGORY_ORDER } from '../lib/categories'
@@ -14,13 +16,15 @@ import { soldAt, useAuth, useData, useToast } from '../store'
 
 export default function ListPage() {
   const { household } = useAuth()
-  const { ready, list, productsById, supermarkets, memberName, refresh, priceOf } = useData()
+  const { ready, list, productsById, supermarkets, memberName, refresh, priceOf, liveShoppers } = useData()
   const toast = useToast()
   const navigate = useNavigate()
   const [filter, setFilter] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
-  const { handle, busy } = useBarcodeAdd()
+  const [packsOpen, setPacksOpen] = useState(false)
   const smById = useMemo(() => new Map(supermarkets.map((s) => [s.id, s])), [supermarkets])
+  const barcodeOpts = useMemo(() => ({ supermarketHint: filter ? smById.get(filter)?.name ?? null : null }), [filter, smById])
+  const { handle, busy } = useBarcodeAdd(barcodeOpts)
 
   const counts = useMemo(() => {
     const m = new Map<string | null, number>([[null, list.length]])
@@ -44,7 +48,7 @@ export default function ListPage() {
     const p = priceOf(li.product_id, filter)
     if (p) { estimate += p.price * li.quantity; priced++ }
   }
-  const pendingIds = new Set(list.map((l) => l.product_id))
+  const pendingIds = useMemo(() => new Set(list.map((l) => l.product_id)), [list])
 
   async function run(fn: () => Promise<void>, ok?: string, undo?: () => Promise<void>) {
     try {
@@ -68,18 +72,31 @@ export default function ListPage() {
         )}
       </header>
 
+      {liveShoppers.length > 0 && (
+        <div className="live-pills">
+          {liveShoppers.map((s) => (
+            <div key={s.userId} className="live-pill" role="status">
+              <span className="live-dot" aria-hidden />
+              <span><b>{firstName(s.name)}</b> está comprando{s.store ? <> en <b>{s.store}</b></> : ''}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
       <QuickAdd
         onPick={(p) => run(() => addToList(p.id), `Apuntado: ${p.name}`)}
         onCreate={(name) => navigate('/productos/nuevo', { state: { prefill: { name }, addToList: true } satisfies NewProductState })}
         onScan={() => setScanning(true)}
         badge={(p) => (pendingIds.has(p.id) ? 'En la lista' : null)}
+        exclude={pendingIds}
+        extra={<button className="scan-btn alt" onClick={() => setPacksOpen(true)} aria-label="Packs"><Layers size={22} /><small>Packs</small></button>}
       />
 
       <SupermarketChips supermarkets={supermarkets} value={filter} onChange={setFilter} counts={counts} />
 
       {!ready ? <Spinner /> : visible.length === 0 ? (
-        <Empty icon={list.length === 0 ? '🧺' : '🛒'} title={list.length === 0 ? 'No falta nada' : 'Nada que comprar aquí'}>
-          {list.length === 0 ? 'Cuando algo se acabe, escríbelo arriba o escanea su código de barras.' : 'Prueba con otro supermercado.'}
+        <Empty icon={list.length === 0 ? <ClipboardList size={32} /> : <Store size={32} />} title={list.length === 0 ? 'No falta nada' : 'Nada que comprar aquí'}>
+          {list.length === 0 ? 'Cuando algo se acabe, escríbelo arriba, escanéalo o vuelca un pack.' : 'Prueba con otro supermercado.'}
         </Empty>
       ) : (
         groups.map(([cat, items]) => (
@@ -90,8 +107,20 @@ export default function ListPage() {
                 const p = productsById.get(li.product_id)
                 const price = priceOf(li.product_id, filter)
                 const sms = filter ? [] : (p?.product_supermarkets?.map((x) => smById.get(x.supermarket_id)).filter(Boolean) ?? [])
+                const name = p?.name ?? 'Producto'
+                const remove = () => run(() => removeFromList(li.id), `Quitado: ${name}`, () => addToList(li.product_id, li.quantity, li.note ?? undefined))
                 return (
-                  <li key={li.id} className="item">
+                  <SwipeableItem
+                    key={li.id}
+                    contentClassName="item"
+                    rightLabel="+1 unidad"
+                    onSwipeRight={() => run(() => setQuantity(li.id, li.quantity + 1), `${name}: ${li.quantity + 1} uds.`, () => setQuantity(li.id, li.quantity))}
+                    actions={<>
+                      <button className="sw-btn" aria-label="Una menos" disabled={li.quantity <= 1} onClick={() => run(() => setQuantity(li.id, li.quantity - 1))}><Minus size={20} /></button>
+                      <button className="sw-btn" aria-label="Una más" onClick={() => run(() => setQuantity(li.id, li.quantity + 1))}><Plus size={20} /></button>
+                      <button className="sw-btn danger" aria-label={`Quitar ${name}`} onClick={remove}><Trash2 size={20} /></button>
+                    </>}
+                  >
                     <Link to={`/productos/${li.product_id}`} className="item-main">
                       <ProductImage product={p} />
                       <div className="item-text">
@@ -110,12 +139,9 @@ export default function ListPage() {
                     </Link>
                     <div className="item-side">
                       <Stepper value={li.quantity} onChange={(n) => run(() => setQuantity(li.id, n))} />
-                      <button
-                        className="icon-btn" aria-label={`Quitar ${p?.name} de la lista`}
-                        onClick={() => run(() => removeFromList(li.id), `Quitado: ${p?.name}`, () => addToList(li.product_id, li.quantity, li.note ?? undefined))}
-                      ><X size={20} /></button>
+                      <button className="icon-btn" aria-label={`Quitar ${name} de la lista`} onClick={remove}><X size={20} /></button>
                     </div>
-                  </li>
+                  </SwipeableItem>
                 )
               })}
             </ul>
@@ -132,6 +158,7 @@ export default function ListPage() {
         </div>
       )}
 
+      <PacksSheet open={packsOpen} onClose={() => setPacksOpen(false)} />
       {busy && <div className="overlay-busy"><div className="spinner" /><p>Buscando el producto…</p></div>}
       {scanning && (
         <BarcodeScanner

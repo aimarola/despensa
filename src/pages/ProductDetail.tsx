@@ -1,12 +1,13 @@
-import { ArrowLeft, Pencil, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Merge, Pencil, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { PriceTag, ProductImage, Sheet, Spinner } from '../components/ui'
-import { addToList } from '../lib/actions'
+import { addToList, mergeProducts } from '../lib/actions'
 import { categoryOf } from '../lib/categories'
-import { firstName, formatDate, formatDateTime, parsePrice, timeAgo } from '../lib/format'
+import { firstName, formatDate, formatDateTime, normalize, parsePrice, timeAgo } from '../lib/format'
 import { deleteProductImage } from '../lib/images'
 import { errorText, supabase } from '../lib/supabase'
+import type { Product } from '../lib/types'
 import { useData, useToast } from '../store'
 
 interface HistoryRow {
@@ -18,7 +19,77 @@ interface HistoryRow {
   trips: { supermarket_id: string | null; done_by: string | null; shoppers: string[] | null } | null
 }
 
-const SOURCE: Record<string, string> = { compra: 'pagado en la última compra', manual: 'puesto a mano', openprices: 'de Open Prices' }
+const SOURCE: Record<string, string> = { compra: 'pagado en la última compra', manual: 'puesto a mano', openprices: 'de Open Prices', mercadona: 'de la web de Mercadona', web: 'de la web del súper' }
+
+/** Fusionar este producto (duplicado) con otro: todo su historial pasa al destino */
+function MergeSheet({ source, onClose }: { source: Product; onClose: () => void }) {
+  const { products, stats, pricesOf, list, refresh } = useData()
+  const toast = useToast()
+  const navigate = useNavigate()
+  const [q, setQ] = useState('')
+  const [target, setTarget] = useState<Product | null>(null)
+  const [saving, setSaving] = useState(false)
+  const nq = normalize(q)
+  const words = nq.split(/\s+/).filter(Boolean)
+  const candidates = products
+    .filter((p) => p.id !== source.id && words.every((w) => normalize(`${p.name} ${p.brand ?? ''} ${p.barcode ?? ''}`).includes(w)))
+    .slice(0, 30)
+  const srcStats = stats.get(source.id)
+  const srcPending = list.find((l) => l.product_id === source.id)
+  const tgtPending = target ? list.find((l) => l.product_id === target.id) : undefined
+
+  async function confirmMerge() {
+    if (!target) return
+    setSaving(true)
+    try {
+      await mergeProducts(source.id, target.id)
+      await refresh()
+      toast(`Fusionado en «${target.name}»`)
+      onClose()
+      navigate(`/productos/${target.id}`, { replace: true })
+    } catch (e) { toast(errorText(e), 'error') } finally { setSaving(false) }
+  }
+
+  return (
+    <Sheet open onClose={onClose} title={target ? 'Confirmar fusión' : 'Fusionar con otro producto'}>
+      {!target ? (
+        <>
+          <p className="muted" style={{ margin: '-6px 0 0' }}>Elige el producto que se queda. «{source.name}» desaparecerá y todo su historial pasará a él.</p>
+          <input type="search" placeholder="Buscar el producto bueno…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+          <ul className="merge-list">
+            {candidates.map((p) => (
+              <li key={p.id}>
+                <button onClick={() => setTarget(p)}>
+                  <ProductImage product={p} size={40} />
+                  <span className="grow"><b>{p.name}</b>{p.brand && <small> · {p.brand}</small>}</span>
+                  <small className="muted num">{stats.get(p.id)?.times_bought ?? 0} compras</small>
+                </button>
+              </li>
+            ))}
+            {candidates.length === 0 && <li className="muted small" style={{ padding: 8 }}>Sin resultados</li>}
+          </ul>
+        </>
+      ) : (
+        <>
+          <div className="merge-preview">
+            <div><ProductImage product={source} size={48} /><small className="ellipsis">{source.name}</small></div>
+            <Merge size={22} className="muted" />
+            <div><ProductImage product={target} size={48} /><small className="ellipsis"><b>{target.name}</b></small></div>
+          </div>
+          <ul className="plain merge-summary">
+            <li>🧾 <span><b>{srcStats?.times_bought ?? 0}</b> compras del historial pasan a «{target.name}»</span></li>
+            <li>🏷️ <span><b>{pricesOf(source.id).length}</b> precios por supermercado (se queda el más reciente)</span></li>
+            {srcPending && <li>📝 <span>{tgtPending ? `En la lista: se suman las cantidades (${srcPending.quantity} + ${tgtPending.quantity})` : `Su apunte en la lista (×${srcPending.quantity}) pasa a «${target.name}»`}</span></li>}
+            <li>📦 <span>Packs, supermercados y código de barras también se unifican</span></li>
+            <li>🗑️ <span>«{source.name}» se elimina. No se puede deshacer.</span></li>
+          </ul>
+          <button className="btn primary big" disabled={saving} onClick={confirmMerge}>{saving ? 'Fusionando…' : 'Fusionar productos'}</button>
+          <button className="btn ghost big" onClick={() => setTarget(null)}>Elegir otro</button>
+        </>
+      )}
+    </Sheet>
+  )
+}
 
 export default function ProductDetail() {
   const { id } = useParams()
@@ -27,6 +98,7 @@ export default function ProductDetail() {
   const { ready, productsById, supermarkets, stats, list, memberName, refresh, pricesOf } = useData()
   const [history, setHistory] = useState<HistoryRow[] | null>(null)
   const [editPrice, setEditPrice] = useState<{ smId: string; value: string } | null>(null)
+  const [merging, setMerging] = useState(false)
   const p = id ? productsById.get(id) : undefined
   const st = id ? stats.get(id) : undefined
   const pending = list.find((l) => l.product_id === id)
@@ -166,7 +238,9 @@ export default function ProductDetail() {
       )}
       {st?.first_bought && <p className="muted small" style={{ margin: 0 }}>Primera compra registrada: {formatDate(st.first_bought)}</p>}
 
+      <button className="btn" onClick={() => setMerging(true)}><Merge size={18} /> Fusionar con otro producto</button>
       <button className="btn ghost danger" onClick={onDelete}><Trash2 size={18} /> Eliminar producto</button>
+      {merging && <MergeSheet source={p} onClose={() => setMerging(false)} />}
 
       <Sheet open={editPrice !== null} onClose={() => setEditPrice(null)} title={`Precio en ${smById.get(editPrice?.smId ?? '')?.name ?? ''}`}>
         {editPrice && (

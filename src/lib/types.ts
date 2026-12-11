@@ -34,7 +34,7 @@ export interface ProductPrice {
   product_id: string
   supermarket_id: string
   price: number
-  source: 'manual' | 'compra' | 'openprices'
+  source: 'manual' | 'compra' | 'openprices' | 'mercadona' | 'web'
   updated_at: string
 }
 
@@ -77,4 +77,19 @@ export interface Purchase {
   quantity: number
   unit_price: number | null
   purchased_at: string
+}
+
+export interface Pack {
+  id: string
+  household_id: string
+  name: string
+  icon: string
+  created_at: string
+  pack_items: { product_id: string; quantity: number }[]
+}
+
+export interface LiveShopper {
+  userId: string
+  name: string
+  store: string | null
 }
